@@ -4399,7 +4399,7 @@ namespace MyDoujinBot.Forms
                     _trainingLoop = new TrainingLoop(_trainingService, _eventService)
                     {
                         AutoStrategy = autoStrategy,
-                        CustomEventChoiceResolver = id => _eventChoicePanel?.ResolveChoice(id),
+                        CustomEventChoiceResolver = pe => _eventChoicePanel?.ResolveChoice(pe) ?? (null, null, null),
                         OnLog = AppendLog,
                         OnStatusChanged = UpdateStatusBadge,
                         OnStatsUpdated = UpdateTelemetryStats,
@@ -4428,7 +4428,7 @@ namespace MyDoujinBot.Forms
                     _battleLoop = new BattleLoop(_battleService, _eventService)
                     {
                         AutoStrategy = autoStrategy,
-                        CustomEventChoiceResolver = id => _eventChoicePanel?.ResolveChoice(id),
+                        CustomEventChoiceResolver = pe => _eventChoicePanel?.ResolveChoice(pe) ?? (null, null, null),
                         OnLog = AppendLog,
                         OnStatusChanged = UpdateStatusBadge,
                         OnStatsUpdated = (bs) =>
@@ -4475,7 +4475,7 @@ namespace MyDoujinBot.Forms
                     _pipelineLoop = new PipelineLoop(_trainingService, _battleService, _eventService)
                     {
                         AutoStrategy = autoStrategy,
-                        CustomEventChoiceResolver = id => _eventChoicePanel?.ResolveChoice(id),
+                        CustomEventChoiceResolver = pe => _eventChoicePanel?.ResolveChoice(pe) ?? (null, null, null),
                         OnLog = AppendLog,
                         OnStatusChanged = UpdateStatusBadge,
                         OnStatsUpdated = UpdateTelemetryStats,

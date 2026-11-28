@@ -21,6 +21,9 @@ namespace MyDoujinBot.Forms
         private readonly PresetManager<EventChoicePreset> _presetManager = new("event");
 
         private EventChoicePreset _activePreset = null!;
+        private readonly object _registryLock = new();
+        private Dictionary<string, EventRegistryItem>? _registryById;
+        private Dictionary<string, List<EventRegistryItem>>? _registryByTitle;
 
         // 介面控制項
         private CheckBox _chkEnable = null!;
@@ -55,6 +58,125 @@ namespace MyDoujinBot.Forms
         }
 
         /// <summary>
+        /// 查詢指定 PendingEvent 之目標 optionId。
+        /// 優先使用 eventId + optionId 精確比對；若 ID 不一致（例如攻略網暫代號 x_ / #misc_x），
+        /// 則自動退回以事件標題與選項文字比對，並回傳診斷日誌。
+        /// </summary>
+        public (string? OptionId, string? DiagnosticLog, Color? LogColor) ResolveChoice(PendingEvent pe)
+        {
+            if (!AppSettingsManager.Current.EnableEventCustomChoice || pe == null)
+            {
+                return (null, null, null);
+            }
+
+            var choices = _activePreset?.Choices;
+            if (choices == null || choices.Count == 0)
+            {
+                return (null, null, null);
+            }
+
+            var (byId, byTitle) = GetRegistryCache();
+
+            // 1. 先嘗試以 eventId 精確命中
+            if (!string.IsNullOrEmpty(pe.EventId) && choices.TryGetValue(pe.EventId, out var targetOptionId) && !string.IsNullOrEmpty(targetOptionId))
+            {
+                var exactOpt = pe.Options.FirstOrDefault(o => o.Id == targetOptionId);
+                if (exactOpt != null)
+                {
+                    return (exactOpt.Id, $"[事件自選] 依方案選擇：{pe.Name} ➜ {exactOpt.Name}", Color.FromArgb(140, 210, 255));
+                }
+
+                // eventId 命中但 optionId 不在本次選項中：嘗試以選項文字比對
+                if (byId.TryGetValue(pe.EventId, out var regById))
+                {
+                    var regOpt = regById.Options.FirstOrDefault(o => o.OptionId == targetOptionId);
+                    if (regOpt != null && !string.IsNullOrWhiteSpace(regOpt.Label))
+                    {
+                        var labelOpt = pe.Options.FirstOrDefault(o =>
+                            string.Equals(o.Name?.Trim(), regOpt.Label.Trim(), StringComparison.Ordinal));
+                        if (labelOpt != null)
+                        {
+                            return (labelOpt.Id,
+                                $"[事件自選] ID 存在差異，依標題比對選擇：{pe.Name} ➜ {labelOpt.Name}",
+                                Color.FromArgb(140, 210, 255));
+                        }
+                    }
+
+                    return (null,
+                        $"[事件自選] 方案已設定「{pe.Name}」，但本次選項中找不到目標選項「{regOpt?.Label ?? targetOptionId}」(ID: {targetOptionId})，改用預設流程",
+                        LoopLogHelper.WarningOrange);
+                }
+
+                return (null,
+                    $"[事件自選] 方案已設定「{pe.Name}」，但本次選項中找不到目標選項 ID「{targetOptionId}」，改用預設流程",
+                    LoopLogHelper.WarningOrange);
+            }
+
+            // 2. eventId 未命中：以事件標題 (pe.Name) + 選項文字備援比對
+            string titleKey = pe.Name?.Trim() ?? string.Empty;
+            if (!string.IsNullOrEmpty(titleKey) && byTitle.TryGetValue(titleKey, out var titleMatches))
+            {
+                foreach (var regItem in titleMatches)
+                {
+                    if (!choices.TryGetValue(regItem.EventId, out var presetOptId) || string.IsNullOrEmpty(presetOptId))
+                        continue;
+
+                    var regOpt = regItem.Options.FirstOrDefault(o => o.OptionId == presetOptId);
+                    if (regOpt != null && !string.IsNullOrWhiteSpace(regOpt.Label))
+                    {
+                        var labelOpt = pe.Options.FirstOrDefault(o =>
+                            string.Equals(o.Name?.Trim(), regOpt.Label.Trim(), StringComparison.Ordinal));
+                        if (labelOpt != null)
+                        {
+                            return (labelOpt.Id,
+                                $"[事件自選] ID 存在差異，依標題比對選擇：{pe.Name} ➜ {labelOpt.Name}",
+                                Color.FromArgb(140, 210, 255));
+                        }
+                    }
+
+                    return (null,
+                        $"[事件自選] 依標題比對命中「{pe.Name}」（攻略網 ID: {regItem.EventId} / 遊戲 ID: {pe.EventId}），但本次選項中找不到「{regOpt?.Label ?? presetOptId}」，改用預設流程",
+                        LoopLogHelper.WarningOrange);
+                }
+            }
+
+            return (null, null, null);
+        }
+
+        private (Dictionary<string, EventRegistryItem> ById, Dictionary<string, List<EventRegistryItem>> ByTitle) GetRegistryCache()
+        {
+            lock (_registryLock)
+            {
+                if (_registryById != null && _registryByTitle != null)
+                    return (_registryById, _registryByTitle);
+
+                var byId = new Dictionary<string, EventRegistryItem>(StringComparer.Ordinal);
+                var byTitle = new Dictionary<string, List<EventRegistryItem>>(StringComparer.Ordinal);
+
+                foreach (var item in _archiveService.LoadRegistryItems())
+                {
+                    if (!string.IsNullOrEmpty(item.EventId))
+                        byId[item.EventId] = item;
+
+                    string titleKey = item.Title?.Trim() ?? string.Empty;
+                    if (!string.IsNullOrEmpty(titleKey))
+                    {
+                        if (!byTitle.TryGetValue(titleKey, out var list))
+                        {
+                            list = new List<EventRegistryItem>();
+                            byTitle[titleKey] = list;
+                        }
+                        list.Add(item);
+                    }
+                }
+
+                _registryById = byId;
+                _registryByTitle = byTitle;
+                return (byId, byTitle);
+            }
+        }
+
+        /// <summary>
         /// 查詢指定 eventId 之目標 optionId。時間複雜度 O(1)。
         /// 若使用者未勾選啟用事件指定選項，則回傳 null。
         /// </summary>
@@ -77,6 +199,11 @@ namespace MyDoujinBot.Forms
         /// </summary>
         public void ReloadRegistry()
         {
+            lock (_registryLock)
+            {
+                _registryById = null;
+                _registryByTitle = null;
+            }
             UpdateSummaryLabel();
         }
 

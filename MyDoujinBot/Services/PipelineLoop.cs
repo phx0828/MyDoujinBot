@@ -326,16 +326,18 @@ namespace MyDoujinBot.Services
                             string? chosenOptionId = null;
                             bool isCustomSelected = false;
 
-                            // 優先級 1：比對使用者自選方案 (依 eventId 查詢 optionId)
+                            // 優先級 1：比對使用者自選方案 (依 eventId 精確比對，若 ID 不符則退回事件標題與選項文字比對)
                             if (CustomEventChoiceResolver != null)
                             {
-                                var targetOptionId = CustomEventChoiceResolver(pendingEvent.EventId);
+                                var (targetOptionId, diagLog, diagColor) = CustomEventChoiceResolver(pendingEvent);
+                                if (!string.IsNullOrEmpty(diagLog))
+                                {
+                                    Log(diagLog, diagColor ?? Color.FromArgb(140, 210, 255));
+                                }
                                 if (!string.IsNullOrEmpty(targetOptionId) && pendingEvent.Options.Any(o => o.Id == targetOptionId))
                                 {
                                     chosenOptionId = targetOptionId;
                                     isCustomSelected = true;
-                                    var targetOpt = pendingEvent.Options.FirstOrDefault(o => o.Id == targetOptionId);
-                                    Log($"[事件自選] 依方案選擇：{pendingEvent.Name} ➜ {targetOpt?.Name ?? targetOptionId}", Color.FromArgb(140, 210, 255));
                                 }
                             }
 
@@ -535,8 +537,8 @@ namespace MyDoujinBot.Services
         private void Log((string Message, Color Color) entry) => OnLog?.Invoke(entry.Message, entry.Color);
 
         /// <summary>
-        /// 事件自選方案解析委派：傳入 eventId，回傳目標 optionId。若無設定則回傳 null。
+        /// 事件自選方案解析委派：傳入 PendingEvent，回傳 (目標 optionId, 診斷日誌, 日誌顏色)。
         /// </summary>
-        public Func<string, string?>? CustomEventChoiceResolver { get; set; }
+        public Func<PendingEvent, (string? OptionId, string? DiagnosticLog, Color? LogColor)>? CustomEventChoiceResolver { get; set; }
     }
 }
